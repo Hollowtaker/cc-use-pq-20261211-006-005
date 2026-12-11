@@ -9,7 +9,9 @@
   "scripts": {
     "build": "node node_modules/typescript/bin/tsc -p tsconfig.json",
     "test": "npm run build && node --test dist/tests/*.test.js",
-    "acceptance": "npm run build && node dist/tests/acceptance.js",
+    "acceptance": "npm run build && node dist/tests/acceptance.js && node dist/tests/repairAcceptance.js",
+    "acceptance:legacy": "npm run build && node dist/tests/acceptance.js",
+    "acceptance:repair": "npm run build && node dist/tests/repairAcceptance.js",
     "start": "node dist/src/cli/main.js"
   },
   "devDependencies": {

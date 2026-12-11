@@ -8,6 +8,8 @@ import { CartridgeJournalStore } from "../cartridge/journalStore.js";
 import {
   buildSyntheticSealedPassRecords, craftUnaryOverflowBombFrame, runDeterministicFuzzCampaign,
 } from "../fuzz/adversarialMutator.js";
+import { runRepairProductScenario } from "../repair/repairScenario.js";
+import { parseCollectionDefectReport, decodeRepairStripGroup } from "../repair/repairStrip.js";
 import { ProtocolRevision, RecordKind } from "../types/contracts.js";
 
 function readFlag(args: readonly string[], flag: string): string | undefined {
@@ -127,6 +129,60 @@ export function runCli(argv: readonly string[]): number {
     const summary = runDeterministicFuzzCampaign({ seed, iterations });
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     return summary.uncaughtExceptions === 0 && summary.sentinelRecoveries === iterations ? 0 : 1;
+  }
+  if (subcommand === "repair-demo") {
+    const workDir = readFlag(argv, "--work-dir");
+    const outcome = runRepairProductScenario(workDir !== undefined ? { workDir } : {});
+    process.stdout.write(`${JSON.stringify(outcome, null, 2)}\n`);
+    return outcome.allChecksPassed ? 0 : 1;
+  }
+  if (subcommand === "repair-review") {
+    const storeDir = readFlag(argv, "--store");
+    if (!storeDir) {
+      process.stderr.write("用法: repair-review --store <目录> [--rig <机组>] [--pass <趟次>]\n");
+      return 2;
+    }
+    const store = CartridgeJournalStore.openOrRecover(storeDir);
+    const rigRaw = readFlag(argv, "--rig");
+    const passRaw = readFlag(argv, "--pass");
+    if (rigRaw !== undefined && passRaw !== undefined) {
+      const review = store.reassessPassRelease(Number(rigRaw), Number(passRaw));
+      process.stdout.write(`${JSON.stringify(review, null, 2)}\n`);
+    } else {
+      process.stdout.write(`${JSON.stringify({
+        repairStrips: store.getRepairStripRecords(),
+        defectReports: store.getDefectReportRecords(),
+        packages: store.getRepairPackages(),
+        findings: store.getRepairFindings(),
+        reviews: store.getRepairReviews(),
+        evidenceEvents: store.getEvidenceEvents(),
+      }, null, 2)}\n`);
+    }
+    return 0;
+  }
+  if (subcommand === "repair-apply") {
+    const storeDir = readFlag(argv, "--store");
+    const cartridgeId = readFlag(argv, "--cartridge");
+    const reportPath = readFlag(argv, "--report");
+    const packageId = readFlag(argv, "--package-id");
+    if (!storeDir || !cartridgeId || !reportPath) {
+      process.stderr.write("用法: repair-apply --store <目录> --cartridge <卡带号> --report <缺损报告.json> [--strip <维修条.rsb> ...] [--package-id <编号>]\n");
+      return 2;
+    }
+    const stripPaths: string[] = [];
+    for (let i = 0; i < argv.length; i += 1) {
+      if (argv[i] === "--strip" && i + 1 < argv.length) stripPaths.push(argv[i + 1] as string);
+    }
+    const report = parseCollectionDefectReport(fs.readFileSync(reportPath, "utf8"));
+    const strips = stripPaths.map((p) => decodeRepairStripGroup(fs.readFileSync(p)));
+    const receipt = CartridgeJournalStore.openOrRecover(storeDir).applyRepairPackage({
+      ...(packageId !== undefined ? { packageId } : {}),
+      cartridgeId,
+      defectReport: report,
+      strips,
+    });
+    process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
+    return receipt.findings.every((f) => f.status !== "AMBIGUOUS" && f.status !== "LATE_DISTINCT") ? 0 : 3;
   }
   process.stderr.write(`未知子命令: ${subcommand}\n`);
   return 2;
